@@ -1,0 +1,1487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GEPA Prompt Optimizer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    .card { background:#fff; border-radius:12px; box-shadow:0 1px 4px rgba(0,0,0,.08); border:1px solid #e2e8f0; }
+    .step-badge { display:inline-flex; align-items:center; justify-content:center;
+                  width:24px; height:24px; border-radius:50%; font-size:12px;
+                  font-weight:700; background:#6366f1; color:#fff; flex-shrink:0; }
+    .drop-zone { border:2px dashed #CBD5E1; border-radius:10px; transition:all .2s;
+                 cursor:pointer; }
+    .drop-zone:hover, .drop-zone.drag-over { border-color:#6366f1; background:#eef2ff; }
+    .log-panel { font-family:'Courier New',Courier,monospace; font-size:11.5px;
+                 line-height:1.6; white-space:pre-wrap; word-break:break-all; }
+    .weight-badge { display:inline-block; min-width:38px; text-align:right;
+                    font-size:11px; color:#64748b; }
+    .diff-add    { background:#dcfce7; color:#166534; display:block; padding:1px 4px; border-radius:2px; }
+    .diff-remove { background:#fee2e2; color:#991b1b; text-decoration:line-through;
+                   display:block; padding:1px 4px; border-radius:2px; opacity:.75; }
+    .diff-same   { display:block; padding:1px 4px; color:#374151; }
+    .diff-empty  { display:block; height:6px; }
+    .intensity-card { border:2px solid #e2e8f0; border-radius:10px; padding:12px;
+                      cursor:pointer; transition:border-color .15s; text-align:center; }
+    .intensity-card:hover   { border-color:#a5b4fc; }
+    .intensity-card.active  { border-color:#6366f1; background:#eef2ff; }
+    .progress-dot { width:12px; height:12px; border-radius:50%; display:inline-block; }
+    .dot-done    { background:#22c55e; }
+    .dot-active  { background:#6366f1; animation:pulse 1.5s infinite; }
+    .dot-pending { background:#d1d5db; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+    .score-pill { font-size:12px; font-weight:700; padding:2px 8px; border-radius:20px; }
+    .pill-green { background:#dcfce7; color:#166534; }
+    .pill-red   { background:#fee2e2; color:#991b1b; }
+    .pill-gray  { background:#f1f5f9; color:#475569; }
+    input[type=range] { accent-color:#6366f1; }
+    textarea { resize:vertical; }
+    ::-webkit-scrollbar { width:6px; height:6px; }
+    ::-webkit-scrollbar-track { background:#f1f5f9; }
+    ::-webkit-scrollbar-thumb { background:#cbd5e1; border-radius:3px; }
+    @media print {
+      header, footer, #results-section > .card:first-child,
+      #iter-chart-card .card, #log-panel, #stop-btn,
+      button { display: none !important; }
+      #job-results { display: block !important; }
+      .card { box-shadow: none !important; border: 1px solid #e2e8f0 !important; }
+      body { font-size: 11pt; }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 min-h-screen pb-16">
+
+<!-- ══════════════════════════════ HEADER ══════════════════════════════════ -->
+<header class="bg-indigo-600 text-white shadow-lg sticky top-0 z-50">
+  <div class="max-w-5xl mx-auto px-6 py-3 flex items-center gap-3">
+    <span class="text-2xl select-none">🌀</span>
+    <div>
+      <h1 class="text-lg font-bold leading-tight">GEPA Prompt Optimizer</h1>
+      <p class="text-indigo-200 text-xs">
+        Automatically improve prompts using Generative Evolutionary Prompt Adaptation · DSPy ·
+        <a href="https://arxiv.org/pdf/2507.19457" target="_blank" rel="noopener noreferrer"
+           class="underline hover:text-white transition-colors">📄 Read the paper</a>
+      </p>
+    </div>
+    <div class="ml-auto">
+      <span id="hdr-status" class="text-xs text-indigo-200 hidden"></span>
+    </div>
+  </div>
+</header>
+
+<main class="max-w-5xl mx-auto px-4 py-6 space-y-5">
+
+<!-- ══════════════════════════════ CARD 1: LLM CONFIG ════════════════════════ -->
+<div class="card overflow-hidden">
+  <div class="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center gap-2">
+    <span class="step-badge">1</span>
+    <h2 class="font-semibold text-slate-800">LLM Configuration</h2>
+    <span class="ml-auto text-xs text-slate-400">Bring your own credentials — costs go to your account</span>
+  </div>
+  <div class="p-5 space-y-4">
+
+    <p class="text-xs text-slate-500 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2">
+      Select your LLM provider and model, then enter your API key. API key is optional for local providers (e.g. Ollama).
+    </p>
+
+    <!-- Provider + Model row -->
+    <div class="grid grid-cols-2 gap-4">
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">Provider</label>
+        <select id="llm-provider"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                       focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                onchange="onProviderChange()">
+          <option value="">— select a provider —</option>
+          <option value="openai" selected>OpenAI</option>
+          <option value="azure">Azure OpenAI</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="cohere">Cohere</option>
+          <option value="ollama">Ollama (local)</option>
+          <option value="custom">Custom / Other</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">
+          Model
+          <span class="font-normal text-slate-400 text-xs ml-1">— name passed to LiteLLM</span>
+        </label>
+        <select id="llm-model-sel"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                       focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                onchange="onModelSelChange()">
+          <!-- populated by onProviderChange() -->
+        </select>
+        <input id="llm-model" type="text"
+               class="hidden w-full mt-1 border border-indigo-300 rounded-lg px-3 py-2 text-sm
+                      focus:outline-none focus:ring-2 focus:ring-indigo-500"
+               placeholder="Type model name…"
+               oninput="updateLlmStatus()" />
+      </div>
+    </div>
+
+    <!-- API Key -->
+    <div id="llm-key-row">
+      <label class="block text-sm font-medium text-slate-700 mb-1">
+        API Key
+        <span class="font-normal text-slate-400 text-xs ml-1" id="api-key-hint">— your provider's secret key</span>
+      </label>
+      <div class="flex gap-2">
+        <input id="llm-api-key" type="password"
+               class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono
+                      focus:outline-none focus:ring-2 focus:ring-indigo-500"
+               placeholder="sk-…" />
+        <button type="button" onclick="toggleApiKeyVisibility()"
+                class="px-3 py-2 border border-slate-300 rounded-lg text-sm hover:bg-slate-50 transition-colors"
+                title="Show / hide API key">
+          <span id="eye-icon">👁</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Base URL -->
+    <div>
+      <label class="block text-sm font-medium text-slate-700 mb-1">
+        Base URL
+        <span id="base-url-hint" class="font-normal text-slate-400 text-xs ml-1">optional — leave blank for the default endpoint</span>
+      </label>
+      <select id="llm-base-url-sel"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                     focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              onchange="onBaseUrlSelChange()">
+        <!-- populated by onProviderChange() -->
+      </select>
+      <input id="llm-base-url" type="url"
+             class="hidden w-full mt-1 border border-indigo-300 rounded-lg px-3 py-2 text-sm
+                    focus:outline-none focus:ring-2 focus:ring-indigo-500"
+             placeholder="https://your-custom-endpoint/v1"
+             oninput="updateLlmStatus()" />
+    </div>
+
+    <!-- Advanced LLM settings (collapsed) -->
+    <div>
+      <button class="flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-slate-700 select-none"
+              onclick="toggleLlmAdvanced()">
+        <span id="llm-adv-arrow" class="text-xs transition-transform duration-200">▶</span>
+        Advanced LLM Settings
+      </button>
+      <div id="llm-adv-panel" class="hidden mt-3 pl-4 border-l-2 border-slate-200">
+        <div class="grid grid-cols-3 gap-4">
+          <div>
+            <label class="text-sm font-medium text-slate-700 block mb-1">Temperature</label>
+            <input id="llm-temperature" type="number" value="0.1" min="0" max="2" step="0.05"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <p class="text-xs text-slate-400 mt-0.5">For evaluation calls</p>
+          </div>
+          <div>
+            <label class="text-sm font-medium text-slate-700 block mb-1">Max Tokens</label>
+            <input id="llm-max-tokens" type="number" value="4096" min="256" step="256"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label class="text-sm font-medium text-slate-700 block mb-1">
+              API Version
+              <span class="font-normal text-slate-400 text-xs">Azure only</span>
+            </label>
+            <input id="llm-api-version" type="text"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                   placeholder="2024-02-01" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- LLM config status badge -->
+    <div id="llm-status" class="text-xs text-slate-400">
+      📋 Select a provider above to get started
+    </div>
+
+  </div>
+</div>
+
+<!-- ══════════════════════════════ CARD 2: UPLOAD ══════════════════════════ -->
+<div class="card overflow-hidden">
+  <div class="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center gap-2">
+    <span class="step-badge">2</span>
+    <h2 class="font-semibold text-slate-800">Upload Dataset</h2>
+    <span class="ml-auto text-xs text-slate-400">CSV or Excel · one input column, one or more output columns</span>
+    <a id="sample-link" href="/api/sample" class="text-xs text-indigo-500 hover:underline ml-3">⬇ sample CSV</a>
+  </div>
+  <div class="p-5 space-y-4">
+
+    <!-- Drop zone -->
+    <div id="drop-zone" class="drop-zone p-8 text-center"
+         onclick="document.getElementById('file-input').click()"
+         ondragover="onDragOver(event)" ondragleave="onDragLeave(event)" ondrop="onDrop(event)">
+      <input type="file" id="file-input" class="hidden" accept=".csv,.xls,.xlsx" onchange="onFileSelect(event)" />
+      <div id="dz-idle">
+        <div class="text-4xl mb-2">📂</div>
+        <p class="text-slate-600 font-medium">Drop a CSV or Excel file here</p>
+        <p class="text-slate-400 text-sm mt-1">or click to browse · max 50 MB</p>
+      </div>
+      <div id="dz-ok" class="hidden">
+        <div class="text-3xl mb-1">✅</div>
+        <p id="dz-name" class="font-semibold text-slate-700"></p>
+        <p id="dz-rows" class="text-slate-400 text-sm"></p>
+        <button class="mt-2 text-xs text-indigo-500 hover:underline"
+                onclick="event.stopPropagation(); document.getElementById('file-input').click()">Change file</button>
+      </div>
+      <div id="dz-loading" class="hidden text-slate-400 text-sm">⏳ Parsing…</div>
+    </div>
+
+    <!-- Column configuration — shown after upload -->
+    <div id="col-config" class="hidden space-y-4">
+
+      <!-- Input column -->
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">
+          📥 Input Column
+          <span class="font-normal text-slate-400 text-xs ml-1">— the text your prompt receives (email, message, document…)</span>
+        </label>
+        <select id="input-col" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                                     focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                onchange="checkReady()"></select>
+      </div>
+
+      <!-- Output columns -->
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-2">
+          📤 Output Columns
+          <span class="font-normal text-slate-400 text-xs ml-1">— what the prompt should produce · use the slider to set relative importance</span>
+        </label>
+        <div id="output-cols" class="space-y-2"></div>
+        <p id="no-output-warn" class="text-amber-600 text-xs mt-1 hidden">Select at least one output column.</p>
+      </div>
+
+      <!-- Preview table -->
+      <div>
+        <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Preview (first 5 rows)</p>
+        <div class="overflow-x-auto rounded-lg border border-slate-200">
+          <table id="preview-table" class="w-full text-xs border-collapse"></table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ CARD 3: SEED PROMPT ═══════════════════════ -->
+<div class="card overflow-hidden">
+  <div class="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center gap-2">
+    <span class="step-badge">3</span>
+    <h2 class="font-semibold text-slate-800">Seed Prompt</h2>
+    <span class="ml-auto text-xs text-slate-400">The initial instruction GEPA will learn to improve</span>
+  </div>
+  <div class="p-5 space-y-3">
+    <div>
+      <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">Task Description
+        <span class="font-normal normal-case text-slate-400 ml-1">optional · appears in the prompt schema header</span>
+      </label>
+      <input id="task-desc" type="text"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                    focus:outline-none focus:ring-2 focus:ring-indigo-500"
+             placeholder="e.g.  Classify customer support messages into actionable categories."
+             oninput="checkReady()" />
+    </div>
+    <div>
+      <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">Initial Instruction
+        <span class="font-normal normal-case text-slate-400 ml-1">· this is what GEPA optimises</span>
+      </label>
+      <textarea id="seed-prompt" rows="9"
+                class="w-full border border-slate-300 rounded-lg px-4 py-3 text-sm font-mono
+                       focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                placeholder="You are a helpful assistant. Read the customer message and classify it.
+
+Instructions:
+- category: billing → payment/invoice/refund, technical → app/software/bugs, shipping → delivery/tracking, general → other inquiries, returns → product returns
+- priority: high if the customer is frustrated or the issue is time-sensitive; low otherwise
+- requires_response: true if the customer is asking a question or needs action taken; false for pure feedback"
+                oninput="onPromptInput()"></textarea>
+      <div class="flex justify-between items-start mt-1">
+        <p class="text-xs text-slate-400 max-w-lg">
+          💡 <strong>Tip:</strong> Include explicit classification rules that may be imperfect.
+          GEPA learns from training examples to fix wrong or missing rules — the more learnable errors,
+          the greater the measurable improvement.
+        </p>
+        <span id="char-count" class="text-xs text-slate-400 shrink-0 ml-4">0 chars</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ CARD 4: SETTINGS ══════════════════════════ -->
+<div class="card overflow-hidden">
+  <div class="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center gap-2">
+    <span class="step-badge">4</span>
+    <h2 class="font-semibold text-slate-800">Settings</h2>
+  </div>
+  <div class="p-5 space-y-6">
+
+    <!-- Split ratios -->
+    <div>
+      <div class="flex items-center justify-between mb-2">
+        <label class="text-sm font-medium text-slate-700">Dataset Split</label>
+        <div class="flex gap-1.5">
+          <button class="text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-50 transition-colors"
+                  onclick="setRatios(60,20,20)">60 / 20 / 20</button>
+          <button class="text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-50 transition-colors"
+                  onclick="setRatios(70,15,15)">70 / 15 / 15</button>
+          <button class="text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-50 transition-colors"
+                  onclick="setRatios(80,10,10)">80 / 10 / 10</button>
+        </div>
+      </div>
+
+      <!-- Visual bar -->
+      <div class="flex h-7 rounded-lg overflow-hidden mb-3 text-xs font-semibold shadow-inner border border-slate-200">
+        <div id="bar-train" class="bg-indigo-500 flex items-center justify-center text-white transition-all duration-300 overflow-hidden whitespace-nowrap" style="width:60%">Train 60%</div>
+        <div id="bar-val"   class="bg-amber-400 flex items-center justify-center text-white transition-all duration-300 overflow-hidden whitespace-nowrap" style="width:20%">Val 20%</div>
+        <div id="bar-test"  class="bg-green-500 flex items-center justify-center text-white transition-all duration-300 overflow-hidden whitespace-nowrap" style="width:20%">Test 20%</div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label class="text-xs font-semibold text-indigo-600 block mb-0.5">Train %</label>
+          <input id="ratio-train" type="number" value="60" min="10" max="85"
+                 class="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm text-center
+                        focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                 oninput="onRatioChange()" />
+          <p class="text-xs text-slate-400 mt-0.5 text-center">used to teach GEPA</p>
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-amber-600 block mb-0.5">Validation %</label>
+          <input id="ratio-val" type="number" value="20" min="5" max="40"
+                 class="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm text-center
+                        focus:outline-none focus:ring-2 focus:ring-amber-400"
+                 oninput="onRatioChange()" />
+          <p class="text-xs text-slate-400 mt-0.5 text-center">Pareto frontier tracking</p>
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-green-600 block mb-0.5">Test %</label>
+          <input id="ratio-test" type="number" value="20" min="5" max="40"
+                 class="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm text-center
+                        focus:outline-none focus:ring-2 focus:ring-green-400"
+                 oninput="onRatioChange()" />
+          <p class="text-xs text-slate-400 mt-0.5 text-center">held out · unbiased score</p>
+        </div>
+      </div>
+      <p id="ratio-err" class="text-red-500 text-xs mt-1.5 hidden">⚠ Train + Validation + Test must add up to 100%.</p>
+    </div>
+
+    <!-- Advanced settings (collapsible) -->
+    <div>
+      <button class="flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-800 select-none"
+              onclick="toggleAdvanced()">
+        <span id="adv-arrow" class="text-xs transition-transform duration-200">▶</span>
+        Advanced Settings
+      </button>
+      <div id="adv-panel" class="hidden mt-4 pl-4 border-l-2 border-slate-200 space-y-5">
+
+        <!-- GEPA intensity -->
+        <div>
+          <label class="text-sm font-medium text-slate-700 block mb-2">GEPA Intensity</label>
+          <div class="grid grid-cols-3 gap-3">
+            <div class="intensity-card" id="ic-light" onclick="selectIntensity('light')">
+              <div class="text-2xl mb-1">🏃</div>
+              <div class="font-semibold text-sm">Light</div>
+              <div class="text-xs text-slate-400 mt-0.5">~6 candidates<br/>5 – 10 min</div>
+            </div>
+            <div class="intensity-card active" id="ic-medium" onclick="selectIntensity('medium')">
+              <div class="text-2xl mb-1">⚖️</div>
+              <div class="font-semibold text-sm">Medium</div>
+              <div class="text-xs text-slate-400 mt-0.5">~12 candidates<br/>15 – 25 min</div>
+            </div>
+            <div class="intensity-card" id="ic-heavy" onclick="selectIntensity('heavy')">
+              <div class="text-2xl mb-1">🏋️</div>
+              <div class="font-semibold text-sm">Heavy</div>
+              <div class="text-xs text-slate-400 mt-0.5">~24 candidates<br/>30 – 60 min</div>
+            </div>
+          </div>
+          <input type="hidden" id="gepa-auto" value="medium" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="text-sm font-medium text-slate-700 block mb-1">Parallel Threads</label>
+            <input id="num-threads" type="number" value="8" min="1" max="32"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <p class="text-xs text-slate-400 mt-0.5">Higher = faster but more concurrent API calls</p>
+          </div>
+          <div>
+            <label class="text-sm font-medium text-slate-700 block mb-1">Random Seed</label>
+            <input id="rand-seed" type="number" value="42"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <p class="text-xs text-slate-400 mt-0.5">Ensures reproducible train / test splits</p>
+          </div>
+        </div>
+
+        <!-- Cache always disabled: hidden input keeps the payload compatible -->
+        <input type="checkbox" id="use-cache" class="hidden" />
+
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ══════════════════════════════ SUBMIT ════════════════════════════════════ -->
+<div class="text-center py-2">
+  <button id="submit-btn" onclick="submitJob()" disabled
+          class="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed
+                 text-white font-bold px-12 py-4 rounded-xl text-base shadow-md
+                 transition-all duration-200 select-none">
+    🚀  Run GEPA Optimization
+  </button>
+  <p id="submit-hint" class="text-slate-400 text-sm mt-2">Upload a dataset and enter a seed prompt to continue</p>
+</div>
+
+<!-- ══════════════════════════════ RESULTS ═══════════════════════════════════ -->
+<div id="results-section" class="hidden space-y-5">
+
+  <!-- Progress steps -->
+  <div class="card p-5">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="font-semibold text-slate-800 text-sm uppercase tracking-wide">Job Progress</h3>
+      <button id="stop-btn" onclick="stopJob()"
+              class="hidden text-xs font-semibold px-3 py-1.5 rounded-lg border
+                     border-red-300 bg-red-50 text-red-600 hover:bg-red-100 transition-colors">
+        ⏹ Stop Job
+      </button>
+    </div>
+    <!-- Step dots -->
+    <div class="flex items-center gap-1.5 text-xs mb-4">
+      <span class="progress-dot dot-pending" id="dot-0"></span><span class="text-slate-600 mr-2" id="lbl-0">Dataset</span>
+      <div class="flex-1 h-px bg-slate-200"></div>
+      <span class="progress-dot dot-pending" id="dot-1"></span><span class="text-slate-600 mr-2" id="lbl-1">Baseline</span>
+      <div class="flex-1 h-px bg-slate-200"></div>
+      <span class="progress-dot dot-pending" id="dot-2"></span><span class="text-slate-600 mr-2" id="lbl-2">Optimizing</span>
+      <div class="flex-1 h-px bg-slate-200"></div>
+      <span class="progress-dot dot-pending" id="dot-3"></span><span class="text-slate-600 mr-2" id="lbl-3">Evaluating</span>
+      <div class="flex-1 h-px bg-slate-200"></div>
+      <span class="progress-dot dot-pending" id="dot-4"></span><span class="text-slate-600" id="lbl-4">Complete</span>
+    </div>
+    <!-- Progress bar -->
+    <div class="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+      <div id="progress-bar"
+           class="h-3 rounded-full bg-indigo-500 transition-all duration-500"
+           style="width: 0%"></div>
+    </div>
+    <div class="flex items-center justify-between mt-1.5">
+      <p id="progress-msg" class="text-xs text-slate-500">Waiting…</p>
+      <p id="progress-pct" class="text-xs font-semibold text-indigo-600">0%</p>
+    </div>
+  </div>
+
+  <!-- Per-iteration score plot (shown once GEPA starts) -->
+  <div id="iter-chart-card" class="hidden card p-5">
+    <div class="flex items-center justify-between mb-3">
+      <h3 class="font-semibold text-slate-800 text-sm">📈 GEPA Optimization Progress</h3>
+      <span class="text-xs text-slate-400">Validation score per candidate evaluation</span>
+    </div>
+    <canvas id="iteration-chart" height="120"></canvas>
+  </div>
+
+  <!-- Live log -->
+  <div class="card overflow-hidden">
+    <div class="px-5 py-2.5 bg-slate-800 flex items-center justify-between">
+      <span class="text-slate-300 text-xs font-semibold uppercase tracking-wide">📋 Live Log</span>
+      <div class="flex gap-3">
+        <label class="flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer">
+          <input type="checkbox" id="autoscroll" checked class="rounded" />
+          Auto-scroll
+        </label>
+        <button onclick="document.getElementById('log-panel').innerHTML=''"
+                class="text-xs text-slate-400 hover:text-white transition-colors">Clear</button>
+      </div>
+    </div>
+    <div id="log-panel" class="log-panel bg-slate-900 text-slate-300 p-4 h-52 overflow-y-auto">
+      <span class="text-slate-500">Waiting for job to start…</span>
+    </div>
+  </div>
+
+  <!-- ── RESULTS PANEL (shown only when done) ── -->
+  <div id="job-results" class="hidden space-y-5">
+
+    <!-- Accuracy summary -->
+    <div class="card p-5">
+      <h3 class="font-semibold text-slate-800 mb-5">Accuracy Results</h3>
+
+      <!-- Big score numbers -->
+      <div class="flex items-center justify-center gap-10 mb-6">
+        <div class="text-center">
+          <p class="text-xs text-slate-500 uppercase tracking-wide mb-1">Before (seed prompt)</p>
+          <p id="big-before" class="text-5xl font-black text-slate-500">—</p>
+        </div>
+        <div class="text-center">
+          <p id="big-arrow" class="text-3xl">→</p>
+          <p id="big-improvement" class="text-lg font-bold mt-1"></p>
+        </div>
+        <div class="text-center">
+          <p class="text-xs text-slate-500 uppercase tracking-wide mb-1">After (GEPA prompt)</p>
+          <p id="big-after" class="text-5xl font-black text-indigo-600">—</p>
+        </div>
+      </div>
+
+      <!-- Per-field chart -->
+      <div class="max-w-2xl mx-auto">
+        <canvas id="accuracy-chart" height="160"></canvas>
+      </div>
+
+      <!-- Dataset split info -->
+      <div id="split-info" class="mt-4 flex gap-4 justify-center text-xs text-slate-400"></div>
+    </div>
+
+    <!-- Prompt comparison -->
+    <div class="card p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="font-semibold text-slate-800">Prompt Comparison</h3>
+        <button id="copy-btn" onclick="copyOptimized()"
+                class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold
+                       px-4 py-2 rounded-lg border border-indigo-200 transition-colors">
+          📋 Copy Optimized Prompt
+        </button>
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Seed Prompt</p>
+          <pre id="seed-display"
+               class="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3
+                      overflow-auto max-h-72 whitespace-pre-wrap font-mono text-slate-600"></pre>
+        </div>
+        <div>
+          <p class="text-xs font-semibold text-emerald-600 uppercase tracking-wide mb-2">
+            Optimized Prompt
+            <span class="font-normal text-slate-400 normal-case ml-1">
+              (<span class="text-green-600" id="diff-added-count"></span>
+               <span class="text-red-500"  id="diff-removed-count"></span>)
+            </span>
+          </p>
+          <div id="opt-display"
+               class="text-xs bg-slate-50 border border-green-200 rounded-lg p-3
+                      overflow-auto max-h-72 font-mono"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Spot-check predictions -->
+    <div class="card p-5">
+      <h3 class="font-semibold text-slate-800 mb-4">Sample Predictions on Test Set</h3>
+      <p class="text-xs text-slate-400 mb-3">
+        Up to 8 examples from the held-out test set. Green = correct; Red = wrong.
+        Improvement column shows per-example score change.
+      </p>
+      <div class="overflow-x-auto">
+        <table id="spot-table" class="w-full text-xs border-collapse"></table>
+      </div>
+    </div>
+
+    <!-- Export + actions -->
+    <div class="flex flex-wrap items-center justify-center gap-3">
+      <button onclick="downloadResults()"
+              class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold
+                     px-6 py-3 rounded-lg shadow transition-colors">
+        ⬇️ Download Results (JSON)
+      </button>
+      <button onclick="window.print()"
+              class="bg-slate-700 hover:bg-slate-800 text-white font-semibold
+                     px-6 py-3 rounded-lg shadow transition-colors">
+        🖨️ Print / Save as PDF
+      </button>
+      <button onclick="startOver()"
+              class="bg-white hover:bg-slate-50 text-slate-600 font-medium border border-slate-300
+                     px-6 py-3 rounded-lg shadow-sm transition-colors">
+        🔄 Optimize Another Prompt
+      </button>
+    </div>
+
+  </div><!-- /job-results -->
+</div><!-- /results-section -->
+
+</main>
+
+<!-- ════════════════════════════ FOOTER ══════════════════════════════════════ -->
+<footer class="mt-10 border-t border-slate-200 bg-slate-50">
+  <div class="max-w-5xl mx-auto px-6 py-4 text-center text-xs text-slate-400">
+    GEPA Prompt Optimizer · Powered by
+    <a href="https://dspy.ai" target="_blank" rel="noopener noreferrer"
+       class="hover:text-slate-600 transition-colors">DSPy</a>
+    ·
+    <a href="https://arxiv.org/pdf/2507.19457" target="_blank" rel="noopener noreferrer"
+       class="hover:text-slate-600 transition-colors">Read the paper</a>
+  </div>
+</footer>
+
+<!-- ═══════════════════════════ JAVASCRIPT ════════════════════════════════════ -->
+<script>
+"use strict";
+
+// ── LLM provider → model suggestions ─────────────────────────────────────────
+const _PROVIDER_MODELS = {
+  openai:    ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'],
+  azure:     ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-4'],
+  anthropic: ['claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-4-5',
+              'claude-3-5-sonnet-20241022', 'claude-3-haiku-20240307'],
+  gemini:    ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite',
+              'gemini-2.0-flash', 'gemini-1.5-pro'],
+  cohere:    ['command-r-plus', 'command-r', 'command-nightly'],
+  ollama:    ['llama3.2', 'llama3.1', 'mistral', 'gemma2', 'phi4', 'qwen2.5'],
+  custom:    [],
+};
+
+// ── Per-provider base URL options ─────────────────────────────────────────────
+const _PROVIDER_URL_OPTS = {
+  openai:    [
+    { value: '',          label: 'Default (api.openai.com) — leave blank' },
+    { value: '__other__', label: 'Other (type below)…' },
+  ],
+  azure:     [
+    { value: '__other__', label: 'Enter your Azure deployment URL below…' },
+  ],
+  anthropic: [
+    { value: '',          label: 'Default (api.anthropic.com) — leave blank' },
+    { value: '__other__', label: 'Other (type below)…' },
+  ],
+  gemini:    [
+    { value: '',          label: 'Default (Google endpoint) — leave blank' },
+    { value: '__other__', label: 'Other (type below)…' },
+  ],
+  cohere:    [
+    { value: '',          label: 'Default (api.cohere.com) — leave blank' },
+    { value: '__other__', label: 'Other (type below)…' },
+  ],
+  ollama:    [
+    { value: 'http://localhost:11434', label: 'Local — http://localhost:11434' },
+    { value: '__other__', label: 'Other (type below)…' },
+  ],
+  custom:    [
+    { value: '__other__', label: 'Enter your custom endpoint below…' },
+  ],
+};
+
+// ── Value getters (select or custom text input) ────────────────────────────────
+function getModelValue() {
+  const sel = $('llm-model-sel');
+  if (!sel) return ($('llm-model').value || '').trim();
+  return sel.value === '__other__'
+    ? ($('llm-model').value || '').trim()
+    : sel.value;
+}
+
+function getBaseUrlValue() {
+  const sel = $('llm-base-url-sel');
+  if (!sel) return ($('llm-base-url').value || '').trim();
+  return sel.value === '__other__'
+    ? ($('llm-base-url').value || '').trim()
+    : sel.value;
+}
+
+// ── Select-change handlers ─────────────────────────────────────────────────────
+function onModelSelChange() {
+  const sel     = $('llm-model-sel');
+  const custom  = $('llm-model');
+  const isOther = sel.value === '__other__';
+  custom.classList.toggle('hidden', !isOther);
+  if (isOther) { custom.value = ''; custom.focus(); }
+  updateLlmStatus();
+}
+
+function onBaseUrlSelChange() {
+  const sel     = $('llm-base-url-sel');
+  const custom  = $('llm-base-url');
+  const isOther = sel.value === '__other__';
+  custom.classList.toggle('hidden', !isOther);
+  if (isOther) { custom.value = ''; custom.focus(); }
+  updateLlmStatus();
+}
+
+function onProviderChange() {
+  const provider = ($('llm-provider').value || '');
+  const modelSel = $('llm-model-sel');
+  const urlSel   = $('llm-base-url-sel');
+  const hint     = $('base-url-hint');
+  const keyHint  = $('api-key-hint');
+
+  // Rebuild model select
+  const models = _PROVIDER_MODELS[provider] || [];
+  modelSel.innerHTML =
+    models.map(m => `<option value="${m}">${m}</option>`).join('') +
+    '<option value="__other__">Other (type below)…</option>';
+  $('llm-model').classList.add('hidden');
+  $('llm-model').value = '';
+
+  // Rebuild base URL select
+  const urlOpts = _PROVIDER_URL_OPTS[provider] || [
+    { value: '', label: 'Default — leave blank' },
+    { value: '__other__', label: 'Other (type below)…' },
+  ];
+  urlSel.innerHTML = urlOpts.map(o =>
+    `<option value="${esc(o.value)}">${esc(o.label)}</option>`
+  ).join('');
+  $('llm-base-url').classList.toggle('hidden', urlSel.value !== '__other__');
+  $('llm-base-url').value = '';
+
+  // Hint text
+  hint.textContent = provider === 'azure'
+    ? '— your Azure resource endpoint (required)'
+    : provider === 'ollama'
+    ? '— Ollama server address'
+    : provider === 'custom'
+    ? '— your custom API endpoint'
+    : '— optional, leave blank for the default endpoint';
+
+  keyHint.textContent = provider === 'ollama'
+    ? '— optional for local Ollama'
+    : provider === 'azure'
+    ? '— your Azure OpenAI API key'
+    : '— your provider\'s secret key';
+
+  // API version defaults
+  const apiVersionInput = $('llm-api-version');
+  if (apiVersionInput) {
+    apiVersionInput.value = '';
+    if (provider === 'azure') apiVersionInput.value = '2024-10-21';
+  }
+
+  updateLlmStatus();
+}
+
+function toggleApiKeyVisibility() {
+  const input = $('llm-api-key');
+  const icon  = $('eye-icon');
+  if (input.type === 'password') {
+    input.type = 'text';
+    icon.textContent = '🙈';
+  } else {
+    input.type = 'password';
+    icon.textContent = '👁';
+  }
+}
+
+let _llmAdvOpen = false;
+function toggleLlmAdvanced() {
+  _llmAdvOpen = !_llmAdvOpen;
+  $('llm-adv-panel').classList.toggle('hidden', !_llmAdvOpen);
+  $('llm-adv-arrow').style.transform = _llmAdvOpen ? 'rotate(90deg)' : '';
+}
+
+// Providers where API key is not required
+const _KEY_FREE_PROVIDERS = new Set(['ollama']);
+
+function updateLlmStatus() {
+  const provider = ($('llm-provider').value || '').trim();
+  const model    = getModelValue();
+  const apiKey   = ($('llm-api-key').value || '').trim();
+  const status   = $('llm-status');
+
+  if (!provider) {
+    status.textContent = '⚠ Select a provider to continue.';
+    status.className = 'text-xs text-amber-600';
+  } else if (!model) {
+    status.textContent = '⚠ Select or enter a model name.';
+    status.className = 'text-xs text-amber-600';
+  } else if (!apiKey && !_KEY_FREE_PROVIDERS.has(provider)) {
+    status.textContent = '⚠ API key is required for ' + provider + '.';
+    status.className = 'text-xs text-amber-600';
+  } else {
+    const baseUrl  = getBaseUrlValue();
+    const urlLabel = baseUrl ? `  ·  ${baseUrl}` : '';
+    const keyLabel = apiKey ? 'key set' : 'no key (optional)';
+    status.textContent = `✅ Will use: ${provider}/${model}  ·  ${keyLabel}${urlLabel}`;
+    status.className = 'text-xs text-green-600 font-medium';
+  }
+  checkReady();
+}
+
+// Attach live update listeners to all LLM fields
+function _initLlmListeners() {
+  ['llm-provider','llm-model','llm-api-key','llm-base-url',
+   'llm-model-sel','llm-base-url-sel'].forEach(id => {
+    const el = $(id);
+    if (el) el.addEventListener('change', updateLlmStatus);
+    if (el) el.addEventListener('input',  updateLlmStatus);
+  });
+}
+
+// ── App state ─────────────────────────────────────────────────────────────────
+let _uploadId   = null;
+let _uploadCols = [];        // [{name, type, n_unique}]
+let _jobId      = null;
+let _result     = null;
+let _advOpen    = false;
+let _intensity  = "medium";
+
+// ── Utilities ──────────────────────────────────────────────────────────────────
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function pct(v) { return (v * 100).toFixed(1) + '%'; }
+function $ (id) { return document.getElementById(id); }
+
+// ── Drag & drop ────────────────────────────────────────────────────────────────
+function onDragOver(e)  { e.preventDefault(); $('drop-zone').classList.add('drag-over'); }
+function onDragLeave(e) { $('drop-zone').classList.remove('drag-over'); }
+function onDrop(e) {
+  e.preventDefault();
+  $('drop-zone').classList.remove('drag-over');
+  const f = e.dataTransfer.files[0];
+  if (f) uploadFile(f);
+}
+function onFileSelect(e) { const f = e.target.files[0]; if (f) uploadFile(f); }
+
+async function uploadFile(file) {
+  $('dz-idle').classList.add('hidden');
+  $('dz-ok').classList.add('hidden');
+  $('dz-loading').classList.remove('hidden');
+
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const res = await fetch('/api/upload', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) { alert('Upload failed: ' + (data.detail || 'Unknown error')); resetDropZone(); return; }
+
+    _uploadId   = data.upload_id;
+    _uploadCols = data.columns;
+
+    $('dz-loading').classList.add('hidden');
+    $('dz-ok').classList.remove('hidden');
+    $('dz-name').textContent = data.filename;
+    $('dz-rows').textContent = data.row_count.toLocaleString() + ' rows · ' + data.columns.length + ' columns';
+
+    buildColumnUI(data.columns, data.preview);
+    checkReady();
+  } catch (err) {
+    alert('Network error: ' + err.message);
+    resetDropZone();
+  }
+}
+
+function resetDropZone() {
+  $('dz-idle').classList.remove('hidden');
+  $('dz-ok').classList.add('hidden');
+  $('dz-loading').classList.add('hidden');
+}
+
+// ── Column configuration ───────────────────────────────────────────────────────
+function buildColumnUI(cols, preview) {
+  // Input column select
+  const sel = $('input-col');
+  sel.innerHTML = cols.map(c =>
+    `<option value="${esc(c.name)}">${esc(c.name)} (${c.type})</option>`
+  ).join('');
+
+  // Output columns (all except the first by default)
+  const div = $('output-cols');
+  div.innerHTML = cols.map((col, i) => `
+    <div class="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-white transition-colors">
+      <input type="checkbox" id="oc-${i}" value="${esc(col.name)}"
+             class="rounded border-slate-400" ${i > 0 ? 'checked' : ''}
+             onchange="onWeightChange()" />
+      <label for="oc-${i}" class="text-sm font-medium text-slate-700 w-28 truncate cursor-pointer"
+             title="${esc(col.name)}">${esc(col.name)}</label>
+      <span class="text-xs px-1.5 py-0.5 rounded bg-slate-200 text-slate-500">${col.type}</span>
+      <div class="flex-1 flex items-center gap-2 min-w-0">
+        <input type="range" id="wt-${i}" min="1" max="10" value="5"
+               class="flex-1" oninput="onWeightChange()" />
+        <span id="wv-${i}" class="text-xs font-bold text-indigo-600 w-4 text-center">5</span>
+        <span id="wp-${i}" class="weight-badge">—</span>
+      </div>
+    </div>
+  `).join('');
+
+  buildPreviewTable(cols, preview);
+  onWeightChange();
+  $('col-config').classList.remove('hidden');
+}
+
+function onWeightChange() {
+  const cbs = document.querySelectorAll('[id^="oc-"]');
+  let totalW = 0;
+  cbs.forEach((cb, i) => {
+    const w = parseInt($(`wt-${i}`)?.value || '5');
+    if ($(`wv-${i}`)) $(`wv-${i}`).textContent = w;
+    if (cb.checked) totalW += w;
+  });
+  cbs.forEach((cb, i) => {
+    const wp = $(`wp-${i}`);
+    if (!wp) return;
+    if (cb.checked && totalW > 0) {
+      const w = parseInt($(`wt-${i}`).value || '5');
+      wp.textContent = Math.round(w / totalW * 100) + '%';
+      wp.style.color = '#6366f1';
+    } else {
+      wp.textContent = '—';
+      wp.style.color = '#94a3b8';
+    }
+  });
+  const anyChecked = [...cbs].some(cb => cb.checked);
+  $('no-output-warn').classList.toggle('hidden', anyChecked);
+  checkReady();
+}
+
+function buildPreviewTable(cols, rows) {
+  const tbl = $('preview-table');
+  const head = `<thead class="bg-slate-100 sticky top-0"><tr>
+    ${cols.map(c => `<th class="border border-slate-200 px-2 py-1.5 text-left text-xs font-semibold text-slate-600 whitespace-nowrap">${esc(c.name)}</th>`).join('')}
+  </tr></thead>`;
+  const body = rows.map(row => `<tr class="hover:bg-slate-50">
+    ${cols.map(c => `<td class="border border-slate-200 px-2 py-1 text-xs text-slate-700 max-w-xs truncate">${esc(String(row[c.name] ?? ''))}</td>`).join('')}
+  </tr>`).join('');
+  tbl.innerHTML = head + `<tbody>${body}</tbody>`;
+}
+
+// ── Seed prompt ────────────────────────────────────────────────────────────────
+function onPromptInput() {
+  const len = $('seed-prompt').value.length;
+  $('char-count').textContent = len.toLocaleString() + ' chars';
+  checkReady();
+}
+
+// ── Split ratios ───────────────────────────────────────────────────────────────
+function setRatios(t, v, s) {
+  $('ratio-train').value = t;
+  $('ratio-val').value   = v;
+  $('ratio-test').value  = s;
+  onRatioChange();
+}
+
+function onRatioChange() {
+  const t = parseInt($('ratio-train').value) || 0;
+  const v = parseInt($('ratio-val').value)   || 0;
+  const s = parseInt($('ratio-test').value)  || 0;
+  const sum = t + v + s;
+  const ok  = sum === 100;
+  $('ratio-err').classList.toggle('hidden', ok);
+  if (ok) {
+    const bars = [['bar-train', t, 'Train'], ['bar-val', v, 'Val'], ['bar-test', s, 'Test']];
+    bars.forEach(([id, val, lbl]) => {
+      const el = $(id);
+      el.style.width = val + '%';
+      el.textContent = val > 9 ? `${lbl} ${val}%` : (val > 5 ? `${val}%` : '');
+    });
+  }
+  checkReady();
+}
+
+// ── Advanced settings ──────────────────────────────────────────────────────────
+function toggleAdvanced() {
+  _advOpen = !_advOpen;
+  $('adv-panel').classList.toggle('hidden', !_advOpen);
+  $('adv-arrow').style.transform = _advOpen ? 'rotate(90deg)' : '';
+}
+
+function selectIntensity(val) {
+  _intensity = val;
+  $('gepa-auto').value = val;
+  ['light','medium','heavy'].forEach(v => {
+    const el = $(`ic-${v}`);
+    el.classList.toggle('active', v === val);
+  });
+}
+
+// ── Submit readiness ───────────────────────────────────────────────────────────
+function checkReady() {
+  const hasFile   = !!_uploadId;
+  const hasPrompt = ($('seed-prompt').value || '').trim().length > 0;
+  const hasOutput = document.querySelectorAll('[id^="oc-"]:checked').length > 0;
+  const t = parseInt($('ratio-train').value) || 0;
+  const v = parseInt($('ratio-val').value)   || 0;
+  const s = parseInt($('ratio-test').value)  || 0;
+  const splitOk = (t + v + s) === 100;
+
+  // LLM readiness: provider + model required; api_key required unless key-free
+  const provider = ($('llm-provider').value || '').trim();
+  const model    = getModelValue();
+  const apiKey   = ($('llm-api-key').value || '').trim();
+  const llmOk    = !!provider && !!model && (!!apiKey || _KEY_FREE_PROVIDERS.has(provider));
+
+  const ready = hasFile && hasPrompt && hasOutput && splitOk && llmOk;
+  $('submit-btn').disabled = !ready;
+
+  let hint = '';
+  if (!provider || !model) hint = 'Configure LLM provider and model to continue';
+  else if (!apiKey && !_KEY_FREE_PROVIDERS.has(provider)) hint = 'Enter your API key to continue';
+  else if (!hasFile)   hint = 'Upload a dataset to continue';
+  else if (!hasOutput) hint = 'Select at least one output column';
+  else if (!hasPrompt) hint = 'Enter a seed prompt to continue';
+  else if (!splitOk)   hint = 'Fix the split ratios — they must sum to 100%';
+  else                 hint = '✓ Ready to optimise — click the button above';
+  $('submit-hint').textContent = hint;
+}
+
+// ── Job submission ─────────────────────────────────────────────────────────────
+async function submitJob() {
+  const llmCfg = _buildLlmConfig();
+
+  if (!llmCfg.provider || !llmCfg.model) {
+    alert('LLM Configuration is incomplete.\n\nPlease select a Provider and Model.');
+    return;
+  }
+  if (!llmCfg.api_key && !_KEY_FREE_PROVIDERS.has(llmCfg.provider)) {
+    alert(`Please enter your API key for ${llmCfg.provider}.`);
+    return;
+  }
+
+  const cbs = document.querySelectorAll('[id^="oc-"]:checked');
+  const outputCols = [];
+  cbs.forEach((cb) => {
+    const i = cb.id.split('-')[1];
+    const w = parseInt($(`wt-${i}`)?.value || '5');
+    outputCols.push({ name: cb.value, weight: w });
+  });
+
+  const body = {
+    upload_id:        _uploadId,
+    input_col:        $('input-col').value,
+    output_cols:      outputCols,
+    seed_prompt:      $('seed-prompt').value,
+    task_description: $('task-desc').value,
+    splits: {
+      train: parseInt($('ratio-train').value) / 100,
+      val:   parseInt($('ratio-val').value)   / 100,
+      test:  parseInt($('ratio-test').value)  / 100,
+    },
+    gepa_auto:    $('gepa-auto').value,
+    num_threads:  parseInt($('num-threads').value) || 8,
+    random_seed:  parseInt($('rand-seed').value)   || 42,
+    use_cache:    $('use-cache').checked,
+    llm_config:   llmCfg,
+  };
+
+  try {
+    const res  = await fetch('/api/jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) { alert('Submission failed: ' + (data.detail || JSON.stringify(data))); return; }
+
+    _jobId = data.job_id;
+    $('submit-btn').disabled = true;
+    $('submit-btn').textContent = '⏳ Job running…';
+    $('submit-hint').textContent = 'Optimization in progress. Results will appear below.';
+    $('results-section').classList.remove('hidden');
+    $('log-panel').innerHTML = '';
+    $('job-results').classList.add('hidden');
+    $('hdr-status').textContent = 'Job running…';
+    $('hdr-status').classList.remove('hidden');
+
+    setStep(0);
+    setProgress(0, 'Starting…');
+    initIterChart();
+    $('stop-btn').classList.remove('hidden');
+    $('stop-btn').disabled = false;
+    $('stop-btn').textContent = '⏹ Stop Job';
+    streamLogs(_jobId);
+
+    setTimeout(() => $('results-section').scrollIntoView({ behavior: 'smooth' }), 100);
+  } catch (err) {
+    alert('Network error: ' + err.message);
+  }
+}
+
+// ── Progress steps ─────────────────────────────────────────────────────────────
+const _STEPS = ['Dataset', 'Baseline', 'Optimizing', 'Evaluating', 'Complete'];
+let _currentStep = -1;
+
+function setStep(idx) {
+  _currentStep = idx;
+  _STEPS.forEach((lbl, i) => {
+    const dot  = $(`dot-${i}`);
+    const span = $(`lbl-${i}`);
+    dot.className  = 'progress-dot ' + (i < idx ? 'dot-done' : i === idx ? 'dot-active' : 'dot-pending');
+    span.className = 'text-slate-' + (i <= idx ? '800 font-semibold' : '500') + (i === idx ? ' text-indigo-600' : '');
+  });
+}
+
+function advanceStepFromLog(text) {
+  const t = text.toLowerCase();
+  if (t.includes('parsing') || t.includes('split') || t.includes('using') || t.includes('building'))
+                                                            { setStep(Math.max(_currentStep, 0)); setProgress(10, 'Preparing dataset…'); }
+  if (t.includes('baseline evaluation'))                    { setStep(1); setProgress(20, 'Running baseline evaluation…'); }
+  if (t.includes('gepa optimisation'))                      { setStep(2); setProgress(35, 'GEPA optimizing — this may take a while…'); _inGepaPhase = true; }
+  if (t.includes('final evaluation'))                       { setStep(3); setProgress(88, 'Running final evaluation…'); _inGepaPhase = false; }
+  if (t.includes('spot-check'))                             {             setProgress(95, 'Generating spot-checks…'); }
+  if (t.includes('job complete'))                           { setStep(4); setProgress(100, 'Complete!'); }
+
+  if (_inGepaPhase) parseIterScore(text);
+}
+
+// ── Stop job ───────────────────────────────────────────────────────────────────
+async function stopJob() {
+  if (!_jobId) return;
+  const btn = $('stop-btn');
+  btn.disabled = true;
+  btn.textContent = '⏹ Stopping…';
+  try {
+    await fetch(`/api/jobs/${_jobId}/cancel`, { method: 'POST' });
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = '⏹ Stop Job';
+  }
+}
+
+// ── Progress bar update ────────────────────────────────────────────────────────
+function setProgress(pct, msg) {
+  $('progress-bar').style.width = Math.min(100, Math.max(0, pct)) + '%';
+  $('progress-pct').textContent = Math.round(pct) + '%';
+  if (msg) $('progress-msg').textContent = msg;
+}
+
+// ── Per-iteration score chart ──────────────────────────────────────────────────
+let _iterChart    = null;
+let _iterScores   = [];
+let _inGepaPhase  = false;
+
+function initIterChart() {
+  _iterScores  = [];
+  _inGepaPhase = false;
+  $('iter-chart-card').classList.add('hidden');
+  if (_iterChart) { _iterChart.destroy(); _iterChart = null; }
+}
+
+function _ensureIterChart() {
+  if (_iterChart) return;
+  $('iter-chart-card').classList.remove('hidden');
+  _iterChart = new Chart($('iteration-chart'), {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [{
+        label: 'Val Score (%)',
+        data: [],
+        borderColor: '#6366f1',
+        backgroundColor: 'rgba(99,102,241,0.08)',
+        borderWidth: 2,
+        pointRadius: 4,
+        pointBackgroundColor: '#6366f1',
+        tension: 0.3,
+        fill: true,
+      }],
+    },
+    options: {
+      responsive: true,
+      animation: { duration: 250 },
+      scales: {
+        y: { min: 0, max: 100, title: { display: true, text: 'Score (%)' },
+             ticks: { callback: v => v + '%' } },
+        x: { title: { display: true, text: 'Evaluation' } },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => ctx.parsed.y.toFixed(1) + '%' } },
+      },
+    },
+  });
+}
+
+function addIterScore(pct) {
+  _ensureIterChart();
+  _iterScores.push(pct);
+  const n = _iterScores.length;
+  _iterChart.data.labels.push(n);
+  _iterChart.data.datasets[0].data.push(pct);
+  _iterChart.update('none');
+}
+
+function parseIterScore(text) {
+  // DSPy logs: "Average Metric: 6.00 / 8 (75.0%): 100%|..."
+  const m = text.match(/Average Metric:.*?\(\s*(\d+\.?\d*)\s*%\)/);
+  if (m) addIterScore(parseFloat(m[1]));
+}
+
+// ── SSE log stream ─────────────────────────────────────────────────────────────
+function streamLogs(jobId) {
+  const es = new EventSource(`/api/jobs/${jobId}/stream`);
+  const panel = $('log-panel');
+
+  es.onmessage = async (e) => {
+    if (e.data === '') return;
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+
+    if (msg.type === 'log') {
+      appendLog(msg.text);
+      advanceStepFromLog(msg.text);
+    } else if (msg.type === 'progress') {
+      setProgress(msg.pct, msg.msg);
+    } else if (msg.type === 'done') {
+      es.close();
+      $('stop-btn').classList.add('hidden');
+      setProgress(100, 'Complete!');
+      appendLog('[Stream closed — fetching results…]', 'text-slate-500');
+      await loadResults(jobId);
+    } else if (msg.type === 'cancelled') {
+      es.close();
+      $('stop-btn').classList.add('hidden');
+      setProgress(0, 'Job cancelled.');
+      appendLog('⏹ Job was stopped by user.', 'text-amber-400');
+      $('hdr-status').textContent = '⏹ Stopped';
+      $('submit-btn').textContent = '🚀  Run GEPA Optimization';
+    } else if (msg.type === 'error') {
+      es.close();
+      $('stop-btn').classList.add('hidden');
+      appendLog('ERROR: ' + (msg.message || 'Unknown error'), 'text-red-400');
+      setStep(4);
+      $('hdr-status').textContent = '❌ Job failed';
+    }
+  };
+
+  es.onerror = () => {
+    es.close();
+    appendLog('[Connection lost — job may still be running. Polling for result…]', 'text-slate-500');
+    pollResult(jobId);
+  };
+}
+
+function appendLog(text, cls = '') {
+  const panel = $('log-panel');
+  const line  = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = text;
+  panel.appendChild(line);
+  if ($('autoscroll').checked) panel.scrollTop = panel.scrollHeight;
+}
+
+async function pollResult(jobId, attempts = 0) {
+  if (attempts > 60) { appendLog('[Gave up polling. Please refresh.]', 'text-red-400'); return; }
+  await new Promise(r => setTimeout(r, 5000));
+  try {
+    const res  = await fetch(`/api/jobs/${jobId}`);
+    const data = await res.json();
+    if (data.status === 'done')  { await loadResults(jobId); return; }
+    if (data.status === 'error') { appendLog('ERROR: ' + data.error, 'text-red-400'); return; }
+    pollResult(jobId, attempts + 1);
+  } catch { pollResult(jobId, attempts + 1); }
+}
+
+async function loadResults(jobId) {
+  try {
+    const res  = await fetch(`/api/jobs/${jobId}`);
+    const data = await res.json();
+    if (data.status !== 'done') return;
+    _result = data.result;
+    renderResults(_result);
+  } catch (err) {
+    appendLog('Failed to load results: ' + err.message, 'text-red-400');
+  }
+}
+
+// ── Results rendering ──────────────────────────────────────────────────────────
+function renderResults(r) {
+  $('job-results').classList.remove('hidden');
+  setStep(4);
+  $('submit-btn').textContent = '✅ Done';
+  $('hdr-status').textContent = `✅ Done · improvement: ${r.improvement >= 0 ? '+' : ''}${pct(r.improvement)}`;
+
+  $('big-before').textContent = pct(r.baseline_score);
+  $('big-after').textContent  = pct(r.final_score);
+  const imp = r.improvement;
+  $('big-improvement').textContent = (imp >= 0 ? '+' : '') + pct(imp);
+  $('big-improvement').className   = 'text-lg font-bold mt-1 ' + (imp > 0 ? 'text-green-600' : imp < 0 ? 'text-red-500' : 'text-slate-400');
+  $('big-arrow').textContent = imp > 0.005 ? '🚀' : imp < -0.005 ? '⚠️' : '→';
+
+  $('split-info').innerHTML = [
+    `<span>🏋 Train: ${r.n_train}</span>`,
+    `<span>📐 Val: ${r.n_val}</span>`,
+    `<span>🎯 Test: ${r.n_test}</span>`,
+    r.elapsed_seconds ? `<span>⏱ ${r.elapsed_seconds}s</span>` : '',
+  ].join(' · ');
+
+  renderAccuracyChart(r);
+  renderPromptDiff(r.seed_prompt, r.optimized_prompt);
+  renderSpotChecks(r);
+
+  $('job-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ── Accuracy chart (Chart.js) ──────────────────────────────────────────────────
+let _chart = null;
+
+function renderAccuracyChart(r) {
+  const outputCols = r.output_cols || [];
+  const labels     = [...outputCols.map(c => c), 'Overall (weighted)'];
+  const before     = [...outputCols.map(c => Math.round((r.baseline_fields[c] ?? 0) * 1000) / 10), Math.round(r.baseline_score * 1000) / 10];
+  const after      = [...outputCols.map(c => Math.round((r.final_fields[c] ?? 0) * 1000) / 10), Math.round(r.final_score * 1000) / 10];
+
+  if (_chart) { _chart.destroy(); _chart = null; }
+  _chart = new Chart($('accuracy-chart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Before (seed)', data: before, backgroundColor: 'rgba(148,163,184,0.7)', borderColor: '#94a3b8', borderWidth: 1, borderRadius: 4 },
+        { label: 'After (GEPA)',  data: after,  backgroundColor: 'rgba(99,102,241,0.8)',  borderColor: '#6366f1', borderWidth: 1, borderRadius: 4 },
+      ],
+    },
+    options: {
+      responsive: true,
+      plugins: {
+        legend: { position: 'top', labels: { font: { size: 11 }, padding: 12 } },
+        tooltip: { callbacks: { label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y}%` } },
+      },
+      scales: {
+        y: {
+          beginAtZero: true, max: 100,
+          ticks: { callback: v => v + '%', font: { size: 11 } },
+          grid: { color: '#f1f5f9' },
+        },
+        x: { ticks: { font: { size: 11 } }, grid: { display: false } },
+      },
+    },
+  });
+}
+
+// ── Prompt diff ────────────────────────────────────────────────────────────────
+function renderPromptDiff(seedText, optText) {
+  $('seed-display').textContent = seedText;
+
+  const seedLines = seedText.split('\n');
+  const optLines  = optText.split('\n');
+  const seedSet   = new Set(seedLines.map(l => l.trim()).filter(Boolean));
+  const optSet    = new Set(optLines.map(l => l.trim()).filter(Boolean));
+
+  let addedCount = 0, removedCount = 0;
+
+  const removed = seedLines
+    .filter(l => l.trim() && !optSet.has(l.trim()))
+    .map(l => { removedCount++; return `<span class="diff-remove">- ${esc(l)}</span>`; });
+
+  const diffLines = optLines.map(l => {
+    if (!l.trim()) return `<span class="diff-empty"></span>`;
+    if (seedSet.has(l.trim())) return `<span class="diff-same">${esc(l)}</span>`;
+    addedCount++;
+    return `<span class="diff-add">+ ${esc(l)}</span>`;
+  });
+
+  $('opt-display').innerHTML = [...removed, ...diffLines].join('');
+  $('diff-added-count').textContent   = addedCount   ? `+${addedCount} new`   : '';
+  $('diff-removed-count').textContent = removedCount ? ` −${removedCount} removed` : '';
+}
+
+// ── Spot-check table ───────────────────────────────────────────────────────────
+function renderSpotChecks(r) {
+  const tbl  = $('spot-table');
+  const cols = r.output_cols || [];
+  if (!r.spot_checks || r.spot_checks.length === 0) {
+    tbl.innerHTML = '<tr><td class="p-4 text-slate-400 text-center">No spot-check data available.</td></tr>';
+    return;
+  }
+
+  const head = `<thead class="bg-slate-100">
+    <tr>
+      <th class="border border-slate-200 px-2 py-1.5 text-left text-slate-600 w-1/3">Input</th>
+      ${cols.map(c => `<th class="border border-slate-200 px-2 py-1.5 text-left text-slate-600">Expected<br/><span class="text-indigo-600">${esc(c)}</span></th>`).join('')}
+      ${cols.map(c => `<th class="border border-slate-200 px-2 py-1.5 text-left text-slate-600">Before<br/><span class="text-slate-500">${esc(c)}</span></th>`).join('')}
+      ${cols.map(c => `<th class="border border-slate-200 px-2 py-1.5 text-left text-slate-600">After<br/><span class="text-indigo-600">${esc(c)}</span></th>`).join('')}
+      <th class="border border-slate-200 px-2 py-1.5 text-center text-slate-600">Δ</th>
+    </tr>
+  </thead>`;
+
+  const rows = r.spot_checks.map(sc => {
+    const bScore = sc.before_score ?? 0;
+    const aScore = sc.after_score  ?? 0;
+    const delta  = aScore - bScore;
+    const deltaLabel = delta > 0.01 ? `<span class="score-pill pill-green">+${pct(delta)}</span>`
+                     : delta < -0.01 ? `<span class="score-pill pill-red">${pct(delta)}</span>`
+                     : `<span class="score-pill pill-gray">±0</span>`;
+
+    function cellMatch(val, expected) {
+      const ok = String(val).trim().toLowerCase() === String(expected).trim().toLowerCase();
+      return `<td class="border border-slate-200 px-2 py-1 ${ok ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}">${esc(val)}</td>`;
+    }
+
+    return `<tr class="hover:bg-slate-50">
+      <td class="border border-slate-200 px-2 py-1.5 text-slate-600 max-w-xs" style="max-width:180px">
+        <div class="truncate" title="${esc(sc.input)}">${esc(sc.input)}</div>
+      </td>
+      ${cols.map(c => `<td class="border border-slate-200 px-2 py-1 text-slate-500 font-medium">${esc(sc.expected[c] ?? '')}</td>`).join('')}
+      ${cols.map(c => cellMatch(sc.before[c] ?? '', sc.expected[c] ?? '')).join('')}
+      ${cols.map(c => cellMatch(sc.after[c]  ?? '', sc.expected[c] ?? '')).join('')}
+      <td class="border border-slate-200 px-2 py-1 text-center">${deltaLabel}</td>
+    </tr>`;
+  }).join('');
+
+  tbl.innerHTML = head + `<tbody>${rows}</tbody>`;
+}
+
+// ── Copy optimized prompt ──────────────────────────────────────────────────────
+async function copyOptimized() {
+  if (!_result) return;
+  try {
+    await navigator.clipboard.writeText(_result.optimized_prompt);
+    const btn = $('copy-btn');
+    btn.textContent = '✅ Copied!';
+    setTimeout(() => { btn.textContent = '📋 Copy Optimized Prompt'; }, 2000);
+  } catch {
+    prompt('Copy this optimized prompt:', _result.optimized_prompt);
+  }
+}
+
+// ── Download results JSON ──────────────────────────────────────────────────────
+function downloadResults() {
+  if (!_result) return;
+  const blob = new Blob([JSON.stringify(_result, null, 2)], { type: 'application/json' });
+  const a    = document.createElement('a');
+  a.href     = URL.createObjectURL(blob);
+  a.download = `gepa_result_${Date.now()}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ── Start over ─────────────────────────────────────────────────────────────────
+function startOver() {
+  _uploadId = null; _jobId = null; _result = null;
+  $('dz-idle').classList.remove('hidden');
+  $('dz-ok').classList.add('hidden');
+  $('col-config').classList.add('hidden');
+  $('seed-prompt').value = '';
+  $('task-desc').value = '';
+  $('char-count').textContent = '0 chars';
+  $('results-section').classList.add('hidden');
+  $('submit-btn').disabled   = true;
+  $('submit-btn').textContent = '🚀  Run GEPA Optimization';
+  $('hdr-status').classList.add('hidden');
+  $('file-input').value = '';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  checkReady();
+}
+
+// ── LLM config builder ────────────────────────────────────────────────────────
+function _buildLlmConfig() {
+  const provider   = ($('llm-provider').value   || '').trim();
+  const model      = getModelValue();
+  const apiKey     = ($('llm-api-key').value     || '').trim();
+  const baseUrl    = getBaseUrlValue();
+  const apiVersion = ($('llm-api-version').value || '').trim();
+  const temp       = parseFloat($('llm-temperature').value) || 0.1;
+  const maxTok     = parseInt($('llm-max-tokens').value)    || 4096;
+
+  return {
+    provider,
+    model,
+    api_key:     apiKey     || null,
+    base_url:    baseUrl    || null,
+    api_version: apiVersion || null,
+    temperature: temp,
+    max_tokens:  maxTok,
+  };
+}
+
+// ── Init ───────────────────────────────────────────────────────────────────────
+setRatios(60, 20, 20);
+onProviderChange();
+checkReady();
+_initLlmListeners();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,15 @@
+# GEPA Prompt Optimizer — full dependency list
+# Install with: pip install -r requirements.txt
+
+# ── Web UI (FastAPI + file upload + data parsing) ─────────────────────────────
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9     # file upload support for FastAPI
+pandas>=2.0.0               # CSV / Excel parsing
+openpyxl>=3.1.0             # Excel (.xlsx) support for pandas
+
+# ── LLM orchestration (DSPy + LiteLLM for multi-provider routing) ─────────────
+# GEPA requires DSPy 2.5+ (introduced in the 2.5.x release series).
+# If `from dspy import GEPA` fails, upgrade: pip install --upgrade dspy-ai
+dspy-ai>=2.5.0
+litellm>=1.0.0
